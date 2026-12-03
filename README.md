@@ -268,6 +268,10 @@ events.AssertDispatched(func(e states.StateChanged[models.Payment, models.Paymen
 - **Not ported:** `transitionableStateInstances`, `transitionableStatesCount` and `hasTransitionableStates` (use the slice and `len`), `getStates` and `getDefaultStates` on the model (use the machine's `States` and `DefaultState`), `orWhereState` and `orWhereNotState` (use `OrWhereGroup`), and column prefixes in scopes (unprefixed columns already refer to the model's table).
 - **Validation:** the rule's message is Laravel's "The selected :attribute is invalid."
 
+## Contributing
+
+Contributions are welcome, from bug reports to the features of the Laravel package that aren't ported yet. If you use the package and miss something, open an issue or send a pull request. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to run the checks.
+
 ## License
 
 MIT. See [LICENSE.md](LICENSE.md).
