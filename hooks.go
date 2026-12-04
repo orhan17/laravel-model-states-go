@@ -7,7 +7,8 @@ import (
 )
 
 // Creating gives a new model the default state when its state is empty, and
-// refuses a state that isn't registered. Call it from the model's Creating
+// refuses a state that isn't registered, an empty one included when the
+// machine has no default. Call it from the model's Creating
 // hook, which model.Create runs before the insert:
 //
 //	func (p *Payment) Creating(ctx context.Context) error {
@@ -17,15 +18,14 @@ func (m *Machine[M, S]) Creating(ctx context.Context, model *M) error {
 	state := m.field(model)
 	if *state == "" {
 		*state = m.initial
-
-		return nil
 	}
 
 	return m.known(*state)
 }
 
-// Updating refuses a write of a state that isn't registered, by model.Update
-// or model.Save. Call it from the model's Updating hook:
+// Updating refuses a write of a state that isn't registered, an empty one
+// included, by model.Update or model.Save. Writes that leave the column out,
+// or set it to nil or a db.Raw expression, pass. Call it from the model's Updating hook:
 //
 //	func (p *Payment) Updating(ctx context.Context, values db.Values) error {
 //		return PaymentStates.Updating(ctx, p, values)
@@ -35,7 +35,7 @@ func (m *Machine[M, S]) Creating(ctx context.Context, model *M) error {
 // a direct write of another registered state is allowed.
 func (m *Machine[M, S]) Updating(ctx context.Context, model *M, values db.Values) error {
 	state, ok := stateOf[S](values[m.column])
-	if !ok || state == "" {
+	if !ok {
 		return nil
 	}
 

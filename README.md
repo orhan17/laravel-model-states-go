@@ -95,7 +95,7 @@ payment := models.Payment{Amount: 1500}
 err := model.Create(r, &payment) // payment.State is "pending"
 ```
 
-Both return a `*states.UnknownStateError` for a state like `"bogus"`. Writing another registered state directly with `model.Update` is still allowed, as in the Laravel package; use transitions when the rules matter.
+Both return a `*states.UnknownStateError` for a state like `"bogus"`, and for an empty one: `Updating` always, `Creating` when the machine has no default. A row without a state could never transition. Writing another registered state directly with `model.Update` is still allowed, as in the Laravel package; use transitions when the rules matter.
 
 ## Transitions
 
@@ -127,7 +127,7 @@ func (t PendingToFailed) Handle(ctx context.Context, p *Payment, from, to Paymen
 }
 ```
 
-`Handle` may write other rows with `ctx`, and they roll back with the transition if anything fails. It must not change the model's fields: return the columns instead, and the machine writes them together with the state and reloads them onto the model (it returns `states.ErrModelChanged` otherwise).
+`Handle` may write other rows with `ctx`, and they roll back with the transition if anything fails. It must not change the model's fields: return the columns instead, and the machine writes them together with the state and reloads them onto the model (it returns `states.ErrModelChanged` otherwise). That check compares the model's fields, so it's shallow: a change inside a map, a slice or a pointed-to value goes unnoticed, and isn't undone if the transition fails.
 
 A transition with a `CanTransition` method is a guard, like `canTransition` in the Laravel package:
 
@@ -153,7 +153,9 @@ The Laravel package passes extra arguments of `transitionTo` to the transition. 
 err := models.PaymentStates.TransitionWith(r, &payment, models.Failed, models.PendingToFailed{Message: "Card declined"})
 ```
 
-The transition must still be allowed. To carry data to listeners on transitions without logic of their own, embed `states.DefaultTransition`:
+The transition must still be allowed, and it must be of the type of the pair's own transition, so its guard and logic always run. `TransitionWith(r, &payment, models.Refunded, models.Silent{})` on a pair configured with `PaidToRefunded` returns a `*states.TransitionMismatchError` instead of skipping the refund. A pointer and a value of the same struct are different types here.
+
+Only pairs without a transition of their own take one of any type. To carry data to listeners on them, embed `states.DefaultTransition`:
 
 ```go
 type Silent struct {
@@ -164,7 +166,7 @@ type Silent struct {
 err := models.PaymentStates.TransitionWith(r, &payment, models.Paid, models.Silent{Quiet: true})
 ```
 
-`DefaultTransition(t)` on the machine replaces the built-in transition for every pair without its own, like the package's `default_transition` setting.
+`DefaultTransition(t)` on the machine replaces the built-in transition for every pair without its own, like the package's `default_transition` setting. Those pairs then take only transitions of `t`'s type.
 
 ### What can happen next
 
@@ -199,6 +201,8 @@ PaymentStates.ChangedEvent(func(e states.StateChanged[Payment, PaymentState]) an
 	return events.PaymentMoved{PaymentID: e.Model.ID, To: e.To}
 })
 ```
+
+Return `nil` to dispatch nothing for a transition.
 
 ## Querying by state
 
@@ -235,7 +239,7 @@ func (f *UpdatePayment) Rules() validation.Rules {
 }
 ```
 
-A field the request leaves out passes unless it's `rule.Required`. `null` or an empty string fails, unless you use `Rule().Nullable()`.
+A field the request leaves out passes unless it's `rule.Required`. `null` or an empty string fails. `Rule().Nullable()` lets `null` through, like the Laravel package's `nullable()`; request input turns an empty string into `null` first, as Laravel's `ConvertEmptyStringsToNull` middleware does, but an empty string in a struct you validate yourself still fails.
 
 ## Testing
 
@@ -245,7 +249,15 @@ Run the package's tests with:
 go test -race ./...
 ```
 
-They use a payment model on an in-memory SQLite database (`pending -> paid -> refunded`, `pending -> failed`). In your own tests, record the events with `eventtest`:
+They use a payment model on an in-memory SQLite database (`pending -> paid -> refunded`, `pending -> failed`). The row lock only shows on a database server, so a test refunds one payment from 8 goroutines at once on PostgreSQL and MySQL when their URLs are set, as CI does:
+
+```shell
+MODEL_STATES_TEST_POSTGRES_URL=postgres://postgres:secret@localhost:5432/postgres?sslmode=disable \
+MODEL_STATES_TEST_MYSQL_URL=mysql://root:secret@localhost:3306/app \
+go test -race ./...
+```
+
+It drops and creates the `payments` and `refunds` tables there, so point it at a database for tests only. In your own tests, record the events with `eventtest`:
 
 ```go
 events := eventtest.New(client)
@@ -262,7 +274,7 @@ events.AssertDispatched(func(e states.StateChanged[models.Payment, models.Paymen
 - **States are values, not classes.** A state is a string constant, stored by its value, so there is no `$name` alias, class name in the database, `getMorphClass` or `equals` (use `==`). Put a state's behavior in methods on its type.
 - **Configuration:** a `states.Machine` per column instead of a cast and `config()` on an abstract state class. There is no directory discovery and no PHP attributes: the machine knows the states you name. Call `Allow` once per pair instead of passing an array of from states or `allowTransitions`.
 - **Default state:** set by `Creating` when the model is created, not when it's instantiated, because Laravel Go models are plain structs. The model's hooks have to call the machine.
-- **Transitions:** `Handle` returns the columns to write and the machine saves them with `model.Update` in a transaction, instead of the transition saving the model. Extra arguments go in the transition value passed to `TransitionWith`, and services come from `ctx` instead of `handle()` injection.
+- **Transitions:** `Handle` returns the columns to write and the machine saves them with `model.Update` in a transaction, instead of the transition saving the model. Extra arguments go in the transition value passed to `TransitionWith`, which must be of the pair's own transition type, and services come from `ctx` instead of `handle()` injection.
 - **Added:** `TransitionTo` locks the row and returns `*StaleStateError` if the state changed under it, and a failed transition leaves the model as it was.
 - **Events:** `ChangedEvent` maps `StateChanged` to any event type, instead of a subclass of `StateChanged`. Dispatching needs an application context, like `event.Dispatch`.
 - **Not ported:** `transitionableStateInstances`, `transitionableStatesCount` and `hasTransitionableStates` (use the slice and `len`), `getStates` and `getDefaultStates` on the model (use the machine's `States` and `DefaultState`), `orWhereState` and `orWhereNotState` (use `OrWhereGroup`), and column prefixes in scopes (unprefixed columns already refer to the model's table).

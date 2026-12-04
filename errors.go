@@ -53,3 +53,19 @@ type StaleStateError struct {
 func (e *StaleStateError) Error() string {
 	return fmt.Sprintf("states: %s.%s is %q in the database, not %q", e.Model, e.Column, e.Stored, e.Expected)
 }
+
+// TransitionMismatchError is returned by [Machine.TransitionWith] for a
+// transition of another type than the pair's own, which would skip the
+// pair's guard and logic. Want and Got are the two types.
+type TransitionMismatchError struct {
+	Model  string
+	Column string
+	From   string
+	To     string
+	Want   string
+	Got    string
+}
+
+func (e *TransitionMismatchError) Error() string {
+	return fmt.Sprintf("states: %s.%s goes from %q to %q with a %s, not a %s", e.Model, e.Column, e.From, e.To, e.Want, e.Got)
+}

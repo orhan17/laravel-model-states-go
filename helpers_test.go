@@ -9,6 +9,8 @@ import (
 	laravel "go.laravel.com"
 	"go.laravel.com/config"
 	"go.laravel.com/db"
+	"go.laravel.com/db/mysql"
+	"go.laravel.com/db/postgres"
 	"go.laravel.com/db/sqlite"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
@@ -172,8 +174,15 @@ func validated[F any](r *web.Request) *web.Response {
 func newApp(t testing.TB, listeners ...laravel.Listener) *laraveltest.Client {
 	t.Helper()
 
+	return newAppOn(t, "sqlite::memory:", laraveltest.RefreshDatabase, listeners...)
+}
+
+// newAppOn is newApp on the database at url, with refresh to prepare it.
+func newAppOn(t testing.TB, url string, refresh laraveltest.Option, listeners ...laravel.Listener) *laraveltest.Client {
+	t.Helper()
+
 	return laraveltest.New(t, laravel.Options{
-		Drivers:    []db.Driver{sqlite.Driver},
+		Drivers:    []db.Driver{sqlite.Driver, postgres.Driver, mysql.Driver},
 		Listeners:  listeners,
 		Migrations: []db.Migration{{Name: "0001_01_01_000000_create_payments_table", Run: createTables}},
 		Routes: laravel.Routes{
@@ -182,7 +191,7 @@ func newApp(t testing.TB, listeners ...laravel.Listener) *laraveltest.Client {
 				route.Post("/nullable", validated[nullableForm])
 			},
 		},
-	}, laraveltest.Env(map[string]string{"DATABASE_URL": "sqlite::memory:"}), laraveltest.RefreshDatabase)
+	}, laraveltest.Env(map[string]string{"DATABASE_URL": url}), refresh)
 }
 
 // createPayment stores a payment of amount in state, or in the default

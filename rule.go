@@ -19,12 +19,14 @@ type Rule[M any, S ~string] struct {
 //
 // The form field may be a string or the state type. A field the request
 // leaves out passes; add rule.Required to need it. A null or empty value
-// fails unless the rule is [Rule.Nullable].
+// fails, and [Rule.Nullable] lets null through.
 func (m *Machine[M, S]) Rule() Rule[M, S] {
 	return Rule[M, S]{machine: m}
 }
 
-// Nullable returns a copy of the rule that also passes a null or empty value.
+// Nullable returns a copy of the rule that also passes null, like the
+// Laravel package's nullable(). An empty string still fails: it isn't a
+// state, and the column would be left without one.
 func (r Rule[M, S]) Nullable() Rule[M, S] {
 	r.nullable = true
 
@@ -42,7 +44,7 @@ func (r Rule[M, S]) Validate(ctx context.Context, field validation.Field) error 
 		return nil
 	}
 	if field.Empty() {
-		if r.nullable {
+		if r.nullable && field.Value == nil {
 			return nil
 		}
 

@@ -37,6 +37,29 @@ jobs:
   test:
     name: Tests
     runs-on: ubuntu-latest
+    # The row lock only shows on real servers: SQLite writes one transaction
+    # at a time.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: secret
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: secret
+          MYSQL_DATABASE: app
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -psecret"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+    env:
+      MODEL_STATES_TEST_POSTGRES_URL: postgres://postgres:secret@localhost:5432/postgres?sslmode=disable
+      MODEL_STATES_TEST_MYSQL_URL: mysql://root:secret@localhost:3306/app
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

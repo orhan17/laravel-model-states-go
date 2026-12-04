@@ -304,7 +304,8 @@ func TestTheTransitionsColumnsAreNotChanged(t *testing.T) {
 	payment := createPayment(t, ctx, 100, "")
 	transition := sharedValues{values: db.Values{"error_message": "shared"}}
 
-	if err := paymentStates.TransitionWith(ctx, &payment, Failed, transition); err != nil {
+	// pending -> paid runs the built-in transition, so it takes any other.
+	if err := paymentStates.TransitionWith(ctx, &payment, Paid, transition); err != nil {
 		t.Fatal(err)
 	}
 

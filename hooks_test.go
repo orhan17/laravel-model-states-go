@@ -48,15 +48,6 @@ func TestCreateRefusesAnUnknownState(t *testing.T) {
 	}
 }
 
-func TestCreatingWithoutADefaultLeavesTheStateEmpty(t *testing.T) {
-	machine := states.New("state", paymentState).Register(Pending)
-
-	var payment Payment
-	if err := machine.Creating(t.Context(), &payment); err != nil || payment.State != "" {
-		t.Fatalf("Creating() = %v with state %q", err, payment.State)
-	}
-}
-
 func TestUpdateRefusesAnUnknownState(t *testing.T) {
 	ctx := newApp(t).Context()
 	payment := createPayment(t, ctx, 100, "")
@@ -91,12 +82,8 @@ func TestUpdateWritesAKnownState(t *testing.T) {
 	if err := model.Update(ctx, &payment, db.Values{"amount": 200}); err != nil {
 		t.Fatal(err)
 	}
-	if err := model.Update(ctx, &payment, db.Values{"state": ""}); err != nil {
-		t.Fatal(err)
-	}
-
-	if state := stored(t, ctx, payment); state != "" {
-		t.Fatalf("stored state = %q, want it empty", state)
+	if state := stored(t, ctx, payment); state != Cancelled {
+		t.Fatalf("stored state = %q, want %q", state, Cancelled)
 	}
 }
 

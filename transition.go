@@ -27,6 +27,9 @@ import (
 // Handle must not change model's fields: the machine writes the returned
 // columns and the new state, then reloads them onto model. It may write
 // other rows with ctx, which roll back with the transition when it fails.
+// The machine checks this by comparing model's fields before and after
+// Handle, which is shallow: a change inside a map, a slice or a pointed-to
+// value isn't caught, and isn't undone when the transition fails.
 type Transition[M any, S ~string] interface {
 	Handle(ctx context.Context, model *M, from, to S) (db.Values, error)
 }
@@ -90,25 +93,27 @@ func (m *Machine[M, S]) TransitionTo(ctx context.Context, model *M, to S) error 
 }
 
 // TransitionWith moves model to the state to like [Machine.TransitionTo],
-// but runs t in place of the pair's transition. Use it to give a transition
-// data that only the caller knows, the way the Laravel package passes extra
-// arguments of transitionTo to the transition's constructor:
+// but runs t, filled in with data that only the caller knows, the way the
+// Laravel package passes extra arguments of transitionTo to the
+// transition's constructor:
 //
 //	err := models.PaymentStates.TransitionWith(r, &payment, models.Failed, models.PendingToFailed{Message: "Card declined"})
 //
-// The transition from model's state to to must still be allowed. A nil t
+// The transition from model's state to to must still be allowed, and t must
+// be of the type of the pair's transition, so its guard and logic always
+// run: another type returns [*TransitionMismatchError]. Only pairs that run
+// the built-in [DefaultTransition] take a transition of any type, such as a
+// struct that embeds DefaultTransition to carry data to listeners. A nil t
 // runs the pair's transition.
 func (m *Machine[M, S]) TransitionWith(ctx context.Context, model *M, to S, t Transition[M, S]) error {
 	from := m.State(model)
-	if err := m.check(from, to); err != nil {
+	t, err := m.resolve(from, to, t)
+	if err != nil {
 		return err
-	}
-	if t == nil {
-		t = m.transition(from, to)
 	}
 
 	before := *model
-	err := db.Transaction(ctx, func(ctx context.Context) error {
+	err = db.Transaction(ctx, func(ctx context.Context) error {
 		return m.run(ctx, model, from, to, t)
 	})
 	if err != nil {
@@ -154,8 +159,33 @@ func (m *Machine[M, S]) run(ctx context.Context, target *M, from, to S, t Transi
 	if m.changed != nil {
 		changed = m.changed(e)
 	}
+	if changed == nil {
+		return nil
+	}
 
 	return event.Dispatch(ctx, changed)
+}
+
+// resolve returns the transition that runs from one state to another: t, or
+// the pair's own when t is nil. It returns the error that stops the
+// transition before it runs.
+func (m *Machine[M, S]) resolve(from, to S, t Transition[M, S]) (Transition[M, S], error) {
+	if err := m.check(from, to); err != nil {
+		return nil, err
+	}
+
+	own := m.transition(from, to)
+	if t == nil {
+		return own, nil
+	}
+	if _, builtin := own.(DefaultTransition[M, S]); !builtin && reflect.TypeOf(t) != reflect.TypeOf(own) {
+		return nil, &TransitionMismatchError{
+			Model: modelName[M](), Column: m.column, From: string(from), To: string(to),
+			Want: reflect.TypeOf(own).String(), Got: reflect.TypeOf(t).String(),
+		}
+	}
+
+	return t, nil
 }
 
 // check returns the error that stops a transition from one state to another
@@ -182,11 +212,9 @@ func (m *Machine[M, S]) CanTransitionTo(ctx context.Context, model *M, to S) boo
 // [Machine.TransitionWith] would run it. A nil t checks the pair's transition.
 func (m *Machine[M, S]) CanTransitionWith(ctx context.Context, model *M, to S, t Transition[M, S]) bool {
 	from := m.State(model)
-	if m.check(from, to) != nil {
+	t, err := m.resolve(from, to, t)
+	if err != nil {
 		return false
-	}
-	if t == nil {
-		t = m.transition(from, to)
 	}
 	if guard, ok := t.(Guard[M, S]); ok {
 		return guard.CanTransition(ctx, model, from, to)

@@ -41,11 +41,34 @@ func TestRuleChecksRequestInput(t *testing.T) {
 	client.PostJSON("/api/payments", map[string]any{"state": ""}).AssertInvalid("state")
 }
 
-func TestNullableRulePassesNull(t *testing.T) {
+func TestNullableRulePassesNullButNotEmpty(t *testing.T) {
 	client := newApp(t)
 
 	client.PostJSON("/api/nullable", map[string]any{"state": nil}).AssertValid("state")
+	// Request input turns an empty string into null, as Laravel's
+	// ConvertEmptyStringsToNull middleware does.
 	client.PostJSON("/api/nullable", map[string]any{"state": ""}).AssertValid("state")
 	client.PostJSON("/api/nullable", map[string]any{"state": "refunded"}).AssertValid("state")
 	client.PostJSON("/api/nullable", map[string]any{"state": "bogus"}).AssertInvalid("state")
+}
+
+func TestNullableRuleFailsAnEmptyStringInAStruct(t *testing.T) {
+	ctx := newApp(t).Context()
+	empty := ""
+
+	for _, tt := range []struct {
+		state *string
+		valid bool
+	}{
+		{nil, true},
+		{&empty, false},
+	} {
+		failed, err := validation.Validate(ctx, &nullableForm{State: tt.state})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if valid := len(failed) == 0; valid != tt.valid {
+			t.Errorf("Validate(%v) valid = %v, want %v", tt.state, valid, tt.valid)
+		}
+	}
 }
